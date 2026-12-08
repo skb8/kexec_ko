@@ -8,6 +8,7 @@
 #define KEXEC_KO_DEVICE "/dev/kexec_ko"
 #define KEXEC_KO_ABI_VERSION 1U
 #define KEXEC_KO_IMAGE_HEADER_SIZE 64U
+#define KEXEC_KO_RESERVATION_NAME_SIZE 128U
 
 struct kexec_ko_info {
 	__u32 abi_version;
@@ -55,6 +56,15 @@ struct kexec_ko_bundle_info {
 	__aligned_u64 initrd_size;
 };
 
+struct kexec_ko_reservation {
+	/* Userspace starts at index 0 and enumerates until ENOENT. */
+	__u32 index;
+	__u32 reserved;
+	__aligned_u64 base;
+	__aligned_u64 size;
+	char name[KEXEC_KO_RESERVATION_NAME_SIZE];
+};
+
 #define KEXEC_KO_IOC_MAGIC 0xB8
 #define KEXEC_KO_IOC_GET_INFO _IOR(KEXEC_KO_IOC_MAGIC, 0, struct kexec_ko_info)
 #define KEXEC_KO_IOC_INSPECT_IMAGE \
@@ -68,5 +78,7 @@ struct kexec_ko_bundle_info {
 	_IOW(KEXEC_KO_IOC_MAGIC, 5, struct kexec_ko_bundle_request)
 #define KEXEC_KO_IOC_GET_BUNDLE \
 	_IOR(KEXEC_KO_IOC_MAGIC, 6, struct kexec_ko_bundle_info)
+#define KEXEC_KO_IOC_GET_RESERVATION \
+	_IOWR(KEXEC_KO_IOC_MAGIC, 7, struct kexec_ko_reservation)
 
 #endif

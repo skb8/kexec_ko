@@ -28,6 +28,7 @@ ksud insmod /path/to/kexec_ko.ko
 /path/to/kexec-ko stage /path/to/Image /path/to/board.dtb /path/to/initrd
 /path/to/kexec-ko status
 /path/to/kexec-ko discard
+/path/to/kexec-ko reservations > /path/to/reservations.txt
 rmmod kexec_ko
 ```
 
@@ -45,6 +46,8 @@ python3 tools/check-layout.py --live-fdt live.dtb --iomem iomem.txt \
 ```
 
 Проверка сопоставляет `Image`, DTB и initrd с диапазонами RAM, memreserve, `/reserved-memory` и правилами размещения ARM64. Для initrd передайте `--initrd FILE --initrd-at ADDRESS`. `--prepared-dtb FILE` создаёт отдельную копию DTB с обновлёнными свойствами initrd и удалёнными старыми seed. Код выхода `1` означает несовместимое размещение или ошибку чтения. Код `2` означает, что статические проверки прошли, а динамические резервирования или свойства `/chosen` требуют уточнения. Код `0` подтверждает только статическую геометрию.
+
+`kexec-ko reservations` читает фактические границы узлов `/reserved-memory` через `of_reserved_mem_lookup`. Передайте его вывод как `--reservations reservations.txt`, собрав все три снимка с одного запуска. На проверенном V2425A команда вернула 51 область, включая фактические диапазоны всех 16 динамических резервов. В момент перехода модулю ещё потребуется владение страницами назначения и подтверждение остановки DMA.
 
 ## Следующий этап порта
 

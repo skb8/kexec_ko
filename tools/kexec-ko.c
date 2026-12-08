@@ -148,6 +148,21 @@ static int discard(int device)
 	return EXIT_SUCCESS;
 }
 
+static int reservations(int device)
+{
+	struct kexec_ko_reservation entry = { 0 };
+
+	while (ioctl(device, KEXEC_KO_IOC_GET_RESERVATION, &entry) == 0) {
+		printf("/reserved-memory/%s 0x%" PRIx64 " 0x%" PRIx64 "\n",
+		       entry.name, (uint64_t)entry.base, (uint64_t)entry.size);
+		entry.index++;
+	}
+	if (errno == ENOENT)
+		return EXIT_SUCCESS;
+	perror("GET_RESERVATION");
+	return EXIT_FAILURE;
+}
+
 int main(int argc, char **argv)
 {
 	const char *command = argc > 1 ? argv[1] : "";
@@ -155,12 +170,14 @@ int main(int argc, char **argv)
 	bool wants_inspect = !strcmp(command, "inspect");
 	bool wants_status = !strcmp(command, "status");
 	bool wants_discard = !strcmp(command, "discard");
+	bool wants_reservations = !strcmp(command, "reservations");
 	int device;
 	int ret;
 
-	if (!((wants_status || wants_discard) && argc == 2) &&
+	if (!((wants_status || wants_discard || wants_reservations) && argc == 2) &&
 	    !(wants_inspect && argc == 3) && !(wants_stage && argc >= 3 && argc <= 5)) {
-		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]] | discard\n",
+		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]]"
+			" | discard | reservations\n",
 			argv[0]);
 		return EXIT_FAILURE;
 	}
@@ -176,6 +193,8 @@ int main(int argc, char **argv)
 		ret = inspect(device, argv[2]);
 	else if (wants_stage)
 		ret = stage(device, argc - 2, argv + 2);
+	else if (wants_reservations)
+		ret = reservations(device);
 	else
 		ret = discard(device);
 	close(device);

@@ -148,6 +148,22 @@ def read_iomem(path):
     return ram, excluded
 
 
+def read_reservations(path):
+    entries = {}
+    if path is None:
+        return entries
+    for line in path.read_text().splitlines():
+        fields = line.split()
+        if len(fields) != 3 or not fields[0].startswith("/reserved-memory/"):
+            raise ValueError(f"{path}: malformed reservation line")
+        name, base, size = fields
+        if name in entries:
+            raise ValueError(f"{path}: repeated reservation {name}")
+        start = int(base, 0)
+        entries[name] = Range(start, start + int(size, 0), name)
+    return entries
+
+
 def covered(span, ranges):
     cursor = span.start
     for region in sorted(ranges, key=lambda item: item.start):
@@ -197,8 +213,17 @@ def prepare_child(source, initrd):
 def inspect_layout(args):
     live = read_tree(args.live_fdt)
     child = read_tree(args.dtb)
-    dt_ram, reserved, unresolved = fdt_memory(live)
+    dt_ram, reserved, live_dynamic = fdt_memory(live)
     os_ram, excluded = read_iomem(args.iomem)
+    observed = read_reservations(args.reservations)
+    unresolved = []
+    for name, possible in live_dynamic:
+        actual = observed.get(name)
+        if actual is None:
+            unresolved.append((name, possible))
+        elif possible and not covered(actual, possible):
+            raise ValueError(f"Reported reservation {name} is outside its FDT alloc-ranges")
+    reserved.extend(observed.values())
     offset, image_bytes, flags = read_image(args.image)
     image = Range(args.image_at, args.image_at + image_bytes, "Image")
     initrd = None
@@ -208,6 +233,7 @@ def inspect_layout(args):
         child = prepare_child(child, initrd)
     child_ram, child_reserved, child_dynamic = fdt_memory(child)
     reserved += child_reserved
+    unresolved.extend(entry for entry in child_dynamic if entry not in live_dynamic)
     dtb = Range(args.dtb_at, args.dtb_at + child.totalsize(), "DTB")
     segments = [image, dtb]
     errors = []
@@ -244,7 +270,7 @@ def inspect_layout(args):
             if region.overlaps(segment):
                 errors.append(f"{segment.name} intersects {region.name}")
     dynamic_overlap = {
-        name for name, possible in unresolved + child_dynamic
+        name for name, possible in unresolved
         if not possible or any(segment.overlaps(region)
                                for segment in segments + [dtb_blocks] for region in possible)
     }
@@ -263,6 +289,7 @@ def main():
         parser.add_argument("--" + key, type=lambda s: int(s, 0), required=True)
     parser.add_argument("--initrd", type=Path)
     parser.add_argument("--initrd-at", type=lambda s: int(s, 0))
+    parser.add_argument("--reservations", type=Path, help="runtime ranges from kexec-ko reservations")
     parser.add_argument("--prepared-dtb", type=Path, help="write a new DTB with updated /chosen")
     args = parser.parse_args()
     if (args.initrd is None) != (args.initrd_at is None):

@@ -10,6 +10,8 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/overflow.h>
 #include <linux/sizes.h>
 #include <linux/string.h>
@@ -218,6 +220,42 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 	return ret;
 }
 
+static long get_reservation(void __user *user_arg)
+{
+	struct kexec_ko_reservation reservation;
+	struct device_node *root, *node;
+	u32 index;
+	int ret = -ENOENT;
+
+	if (copy_from_user(&reservation, user_arg, sizeof(reservation)))
+		return -EFAULT;
+	if (reservation.reserved)
+		return -EINVAL;
+	root = of_find_node_by_path("/reserved-memory");
+	if (!root)
+		return -ENOENT;
+	index = reservation.index;
+	for_each_available_child_of_node(root, node) {
+		const struct reserved_mem *entry = of_reserved_mem_lookup(node);
+
+		if (!entry || !entry->size)
+			continue;
+		if (index) {
+			index--;
+			continue;
+		}
+		reservation.base = entry->base;
+		reservation.size = entry->size;
+		ret = strscpy_pad(reservation.name, entry->name, sizeof(reservation.name));
+		of_node_put(node);
+		break;
+	}
+	of_node_put(root);
+	if (ret < 0)
+		return ret;
+	return copy_to_user(user_arg, &reservation, sizeof(reservation)) ? -EFAULT : 0;
+}
+
 static long kexec_ko_ioctl(struct file *file, unsigned int command,
 			   unsigned long arg)
 {
@@ -249,6 +287,8 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 	case KEXEC_KO_IOC_GET_BUNDLE:
 	case KEXEC_KO_IOC_DISCARD_IMAGE:
 		return staged_ioctl(command, user_arg);
+	case KEXEC_KO_IOC_GET_RESERVATION:
+		return get_reservation(user_arg);
 	default:
 		return -ENOTTY;
 	}
