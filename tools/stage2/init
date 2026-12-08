@@ -1,0 +1,92 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+export PATH=/bin
+/bin/busybox --install -s /bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || :
+[ -c /dev/console ] || mknod -m 600 /dev/console c 5 1
+[ -c /dev/kmsg ] || mknod -m 600 /dev/kmsg c 1 11
+[ -c /dev/null ] || mknod -m 666 /dev/null c 1 3
+
+log()
+{
+	printf '%s\n' "$*" >> /run/stage2.log
+	printf '<5>%s\n' "$*" >/dev/kmsg || printf '%s\n' "$*" >/dev/console
+}
+
+char_device()
+{
+	name=$1
+	[ -c "/dev/$name" ] && return 0
+	[ -r "$2" ] || return 1
+	IFS=: read -r major minor < "$2"
+	mknod -m 600 "/dev/$name" c "$major" "$minor"
+}
+
+start_acm()
+{
+	# Stage two owns its own configfs. It starts no login shell on USB.
+	mount -t configfs configfs /sys/kernel/config || return 1
+	mkdir /sys/kernel/config/usb_gadget/kexec-stage2 || return 1
+	(
+		set -e
+		cd /sys/kernel/config/usb_gadget/kexec-stage2
+		# 1d6b:0104 is the Linux Foundation composite gadget pair.
+		printf '0x1d6b\n' > idVendor
+		printf '0x0104\n' > idProduct
+		mkdir strings/0x409 configs/c.1 functions/acm.stage2
+		printf 'kexec-stage2\n' > strings/0x409/product
+		ln -s functions/acm.stage2 configs/c.1/acm.stage2
+		printf '%s\n' "$1" > UDC
+	)
+}
+
+log "KEXEC_STAGE2_INIT kernel=$(uname -r) pid=$$"
+
+if char_device pmsg0 /sys/class/pmsg/pmsg0/dev; then
+	printf 'KEXEC_STAGE2_INIT kernel=%s\n' "$(uname -r)" >/dev/pmsg0
+fi
+
+if [ -f /etc/modules.load ]; then
+	loaded=0
+	failed=0
+	while IFS= read -r module; do
+		[ -n "$module" ] || continue
+		if insmod "/lib/modules/$module" >> /run/stage2.log 2>&1; then
+			loaded=$((loaded + 1))
+		else
+			failed=$((failed + 1))
+			log "KEXEC_STAGE2_MODULE_FAILED $module"
+		fi
+	done < /etc/modules.load
+	log "KEXEC_STAGE2_MODULES loaded=$loaded failed=$failed"
+fi
+
+udc=
+for attempt in $(seq 1 15); do
+	for controller in /sys/class/udc/*; do
+		[ -d "$controller" ] || continue
+		if start_acm "$(basename "$controller")"; then
+			udc=$(basename "$controller")
+			break
+		fi
+		log "KEXEC_STAGE2_USB_BIND_FAILED $(basename "$controller")"
+		break
+	done
+	[ -n "$udc" ] && break
+	[ -d /sys/kernel/config/usb_gadget/kexec-stage2 ] && break
+	sleep 1
+done
+
+if [ -n "$udc" ] && char_device ttyGS0 /sys/class/tty/ttyGS0/dev; then
+	log "KEXEC_STAGE2_USB_READY udc=$udc"
+	while :; do
+		timeout 3 sh -c 'cat /run/stage2.log > /dev/ttyGS0' 2>/dev/null || :
+		sleep 3
+	done
+fi
+
+log "KEXEC_STAGE2_USB_UNAVAILABLE"
+while :; do sleep 60; done

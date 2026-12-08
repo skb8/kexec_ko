@@ -67,8 +67,13 @@ copy_stub:
 	lsl	x2, x3, x2
 	bl	kexec_ko_clean_poc
 
+#ifdef STAGE2_IMAGE_PA
+	ldr	x0, =STAGE2_IMAGE_PA
+	ldr	x1, =STAGE2_DTB_PA
+#else
 	adr	x0, image_entry
 	adr	x1, dtb
+#endif
 	adr	x2, idmap_root
 	adr	x3, control
 	adr	x4, empty_root
