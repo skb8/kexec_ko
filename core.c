@@ -173,6 +173,7 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 	struct kexec_ko_bundle_request bundle_request;
 	struct kexec_ko_bundle_info info;
 	struct kexec_ko_physical_info physical;
+	struct kexec_ko_el1_info el1;
 	long ret;
 
 	if (command == KEXEC_KO_IOC_STAGE_IMAGE) {
@@ -224,7 +225,16 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 		break;
 	case KEXEC_KO_IOC_VERIFY_PHYSICAL:
 		ret = kexec_ko_verify_physical(&staged);
+		if (!ret)
+			ret = kexec_ko_verify_el1(&staged.el1);
 		break;
+	case KEXEC_KO_IOC_PLAN_EL1:
+		ret = kexec_ko_plan_el1(&staged);
+		break;
+	case KEXEC_KO_IOC_GET_EL1:
+		el1 = staged.el1.info;
+		mutex_unlock(&staged_lock);
+		return copy_to_user(user_arg, &el1, sizeof(el1)) ? -EFAULT : 0;
 	default:
 		ret = -ENOTTY;
 		break;
@@ -305,6 +315,8 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 	case KEXEC_KO_IOC_GET_PHYSICAL:
 	case KEXEC_KO_IOC_RELEASE_PHYSICAL:
 	case KEXEC_KO_IOC_VERIFY_PHYSICAL:
+	case KEXEC_KO_IOC_PLAN_EL1:
+	case KEXEC_KO_IOC_GET_EL1:
 		return staged_ioctl(command, user_arg);
 	case KEXEC_KO_IOC_GET_RESERVATION:
 		return get_reservation(user_arg);

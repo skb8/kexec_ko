@@ -42,6 +42,41 @@ static int physical_status(int device)
 	return EXIT_SUCCESS;
 }
 
+static int el1_status(int device, bool optional)
+{
+	struct kexec_ko_el1_info el1;
+
+	if (ioctl(device, KEXEC_KO_IOC_GET_EL1, &el1) == -1) {
+		if (optional && errno == ENOTTY)
+			return EXIT_SUCCESS;
+		perror("GET_EL1");
+		return EXIT_FAILURE;
+	}
+	if (!el1.control_size) {
+		puts("EL1 handoff plan: none");
+		return EXIT_SUCCESS;
+	}
+	printf("EL1 control page: 0x%" PRIx64 " (%" PRIu32 " code bytes)\n"
+	       "EL1 idmap TTBR0: 0x%" PRIx64 "\n"
+	       "EL1 empty TTBR0: 0x%" PRIx64 "\n"
+	       "EL1 TCR: 0x%" PRIx64 "\n"
+	       "EL1 Image entry: 0x%" PRIx64 "\n"
+	       "EL1 DTB: 0x%" PRIx64 "\n",
+	       (uint64_t)el1.control_at, el1.control_size, (uint64_t)el1.ttbr0,
+	       (uint64_t)el1.empty_ttbr0, (uint64_t)el1.tcr,
+	       (uint64_t)el1.image_at, (uint64_t)el1.dtb_at);
+	return EXIT_SUCCESS;
+}
+
+static int plan_el1(int device)
+{
+	if (ioctl(device, KEXEC_KO_IOC_PLAN_EL1, 0) == -1) {
+		perror("PLAN_EL1");
+		return EXIT_FAILURE;
+	}
+	return el1_status(device, false);
+}
+
 static int status(int device)
 {
 	struct kexec_ko_info info;
@@ -85,7 +120,9 @@ static int status(int device)
 	} else {
 		puts("Staged image: none");
 	}
-	return physical_status(device);
+	if (physical_status(device) != EXIT_SUCCESS)
+		return EXIT_FAILURE;
+	return el1_status(device, true);
 }
 
 static int read_image(const char *path, struct kexec_ko_image_info *image)
@@ -237,16 +274,19 @@ int main(int argc, char **argv)
 	bool wants_reservations = !strcmp(command, "reservations");
 	bool wants_prepare = !strcmp(command, "prepare");
 	bool wants_display = !strcmp(command, "prepare-display");
+	bool wants_el1 = !strcmp(command, "plan-el1");
 	bool wants_release = !strcmp(command, "release");
 	bool wants_verify = !strcmp(command, "verify");
 	int device;
 	int ret;
 
 	if (!((wants_status || wants_discard || wants_reservations ||
-	       wants_prepare || wants_display || wants_release || wants_verify) && argc == 2) &&
+	       wants_prepare || wants_display || wants_el1 || wants_release || wants_verify) &&
+	      argc == 2) &&
 	    !(wants_inspect && argc == 3) && !(wants_stage && argc >= 3 && argc <= 5)) {
 		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]]"
-			" | discard | reservations | prepare | prepare-display | verify | release\n",
+			" | discard | reservations | prepare | prepare-display | plan-el1"
+			" | verify | release\n",
 			argv[0]);
 		return EXIT_FAILURE;
 	}
@@ -266,6 +306,8 @@ int main(int argc, char **argv)
 		ret = reservations(device);
 	else if (wants_prepare || wants_display)
 		ret = prepare_physical(device, wants_display);
+	else if (wants_el1)
+		ret = plan_el1(device);
 	else if (wants_release)
 		ret = release_physical(device);
 	else if (wants_verify)

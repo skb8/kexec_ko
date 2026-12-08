@@ -621,6 +621,7 @@ void kexec_ko_release_physical(struct staged_bundle *bundle)
 {
 	struct kexec_ko_physical_info *physical = &bundle->physical;
 
+	kexec_ko_release_el1(&bundle->el1);
 	if (!physical->bytes)
 		return;
 	if (bundle->physical_dmabuf) {

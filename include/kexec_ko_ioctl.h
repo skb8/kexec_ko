@@ -86,6 +86,18 @@ struct kexec_ko_arm64_info {
 	__u32 reserved[3];
 };
 
+struct kexec_ko_el1_info {
+	/* All fields are zero until the control page and its idmap are built. */
+	__aligned_u64 control_at;
+	__aligned_u64 ttbr0;
+	__aligned_u64 empty_ttbr0;
+	__aligned_u64 image_at;
+	__aligned_u64 dtb_at;
+	__aligned_u64 tcr;
+	__u32 control_size;
+	__u32 reserved;
+};
+
 #define KEXEC_KO_IOC_MAGIC 0xB8
 #define KEXEC_KO_IOC_GET_INFO _IOR(KEXEC_KO_IOC_MAGIC, 0, struct kexec_ko_info)
 #define KEXEC_KO_IOC_INSPECT_IMAGE \
@@ -108,5 +120,7 @@ struct kexec_ko_arm64_info {
 #define KEXEC_KO_IOC_GET_ARM64 _IOR(KEXEC_KO_IOC_MAGIC, 11, struct kexec_ko_arm64_info)
 #define KEXEC_KO_IOC_PREPARE_DISPLAY _IO(KEXEC_KO_IOC_MAGIC, 12)
 #define KEXEC_KO_IOC_VERIFY_PHYSICAL _IO(KEXEC_KO_IOC_MAGIC, 13)
+#define KEXEC_KO_IOC_PLAN_EL1 _IO(KEXEC_KO_IOC_MAGIC, 14)
+#define KEXEC_KO_IOC_GET_EL1 _IOR(KEXEC_KO_IOC_MAGIC, 15, struct kexec_ko_el1_info)
 
 #endif
