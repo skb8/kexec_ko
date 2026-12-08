@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,7 @@
 static int status(int device)
 {
 	struct kexec_ko_info info;
+	struct kexec_ko_staged_info image;
 
 	if (ioctl(device, KEXEC_KO_IOC_GET_INFO, &info) == -1) {
 		perror("GET_INFO");
@@ -22,6 +25,19 @@ static int status(int device)
 	}
 	printf("ABI version: %u\nHost page shift: %u\nOnline CPUs: %u\n",
 	       info.abi_version, info.host_page_shift, info.online_cpus);
+	if (ioctl(device, KEXEC_KO_IOC_GET_STAGED, &image) == -1) {
+		if (errno == ENOTTY)
+			return EXIT_SUCCESS;
+		perror("GET_STAGED");
+		return EXIT_FAILURE;
+	}
+	if (image.file_size)
+		printf("Staged file bytes: %" PRIu64 "\nStaged Image bytes: %" PRIu64 "\n"
+		       "Staged required bytes: %" PRIu64 "\n",
+		       (uint64_t)image.file_size, (uint64_t)image.image_size,
+		       (uint64_t)image.required_bytes);
+	else
+		puts("Staged image: none");
 	return EXIT_SUCCESS;
 }
 
@@ -74,14 +90,44 @@ static int inspect(int device, const char *path)
 	return EXIT_SUCCESS;
 }
 
+static int stage(int device, const char *path)
+{
+	struct kexec_ko_stage_request request = { 0 };
+	int ret = EXIT_SUCCESS;
+
+	request.image_fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+	if (request.image_fd == -1) {
+		perror(path);
+		return EXIT_FAILURE;
+	}
+	if (ioctl(device, KEXEC_KO_IOC_STAGE_IMAGE, &request) == -1) {
+		perror("STAGE_IMAGE");
+		ret = EXIT_FAILURE;
+	}
+	close(request.image_fd);
+	return ret;
+}
+
+static int discard(int device)
+{
+	if (ioctl(device, KEXEC_KO_IOC_DISCARD_IMAGE, 0) == -1) {
+		perror("DISCARD_IMAGE");
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
+	const char *command = argc > 1 ? argv[1] : "";
+	bool takes_image = !strcmp(command, "inspect") || !strcmp(command, "stage");
 	int device;
 	int ret;
 
-	if ((argc != 2 || strcmp(argv[1], "status")) &&
-	    (argc != 3 || strcmp(argv[1], "inspect"))) {
-		fprintf(stderr, "Usage: %s status | inspect IMAGE\n", argv[0]);
+	if ((takes_image && argc != 3) ||
+	    (!takes_image && (argc != 2 || (strcmp(command, "status") &&
+					   strcmp(command, "discard"))))) {
+		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE | discard\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	device = open(KEXEC_KO_DEVICE, O_RDONLY | O_CLOEXEC);
@@ -90,7 +136,14 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
-	ret = argc == 2 ? status(device) : inspect(device, argv[2]);
+	if (!strcmp(command, "status"))
+		ret = status(device);
+	else if (!strcmp(command, "inspect"))
+		ret = inspect(device, argv[2]);
+	else if (!strcmp(command, "stage"))
+		ret = stage(device, argv[2]);
+	else
+		ret = discard(device);
 	close(device);
 	return ret;
 }

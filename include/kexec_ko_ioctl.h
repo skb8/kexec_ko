@@ -30,9 +30,26 @@ struct kexec_ko_image_info {
 	__u32 reserved;
 };
 
+struct kexec_ko_stage_request {
+	__s32 image_fd;
+	__u32 reserved;
+};
+
+struct kexec_ko_staged_info {
+	/* All fields are zero when no image is staged. */
+	__aligned_u64 file_size;
+	__aligned_u64 image_size;
+	__aligned_u64 required_bytes;
+};
+
 #define KEXEC_KO_IOC_MAGIC 0xB8
 #define KEXEC_KO_IOC_GET_INFO _IOR(KEXEC_KO_IOC_MAGIC, 0, struct kexec_ko_info)
 #define KEXEC_KO_IOC_INSPECT_IMAGE \
 	_IOWR(KEXEC_KO_IOC_MAGIC, 1, struct kexec_ko_image_info)
+#define KEXEC_KO_IOC_STAGE_IMAGE \
+	_IOW(KEXEC_KO_IOC_MAGIC, 2, struct kexec_ko_stage_request)
+#define KEXEC_KO_IOC_GET_STAGED \
+	_IOR(KEXEC_KO_IOC_MAGIC, 3, struct kexec_ko_staged_info)
+#define KEXEC_KO_IOC_DISCARD_IMAGE _IO(KEXEC_KO_IOC_MAGIC, 4)
 
 #endif
