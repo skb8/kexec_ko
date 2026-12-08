@@ -2,7 +2,6 @@
 #include <linux/capability.h>
 #include <linux/compat.h>
 #include <linux/cpumask.h>
-#include <linux/efi.h>
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/kernel_read_file.h>
@@ -14,7 +13,6 @@
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/overflow.h>
-#include <linux/reboot.h>
 #include <linux/sizes.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
@@ -284,35 +282,6 @@ static long get_reservation(void __user *user_arg)
 	return copy_to_user(user_arg, &reservation, sizeof(reservation)) ? -EFAULT : 0;
 }
 
-static int restart_probe_callback(struct sys_off_data *data)
-{
-	return NOTIFY_DONE;
-}
-
-static int probe_restart_handler(enum sys_off_mode mode)
-{
-	struct sys_off_handler *handler;
-
-	handler = register_sys_off_handler(mode, SYS_OFF_PRIO_HIGH, restart_probe_callback, NULL);
-	if (IS_ERR(handler))
-		return PTR_ERR(handler);
-	unregister_sys_off_handler(handler);
-	return 0;
-}
-
-static long check_restart(void __user *user_arg)
-{
-	struct kexec_ko_restart_info info = {
-		.efi_runtime = efi_enabled(EFI_RUNTIME_SERVICES),
-	};
-
-	mutex_lock(&staged_lock);
-	info.prepare_error = probe_restart_handler(SYS_OFF_MODE_RESTART_PREPARE);
-	info.restart_error = probe_restart_handler(SYS_OFF_MODE_RESTART);
-	mutex_unlock(&staged_lock);
-	return copy_to_user(user_arg, &info, sizeof(info)) ? -EFAULT : 0;
-}
-
 static long kexec_ko_ioctl(struct file *file, unsigned int command,
 			   unsigned long arg)
 {
@@ -320,6 +289,7 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 	struct kexec_ko_image_info image;
 	struct kexec_ko_arm64_info arm64;
 	struct kexec_ko_psci_cpu psci;
+	struct kexec_ko_restart_info restart;
 	struct kexec_ko_info info = {
 		.abi_version = KEXEC_KO_ABI_VERSION,
 		.host_page_shift = PAGE_SHIFT,
@@ -367,7 +337,12 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 			return ret;
 		return copy_to_user(user_arg, &psci, sizeof(psci)) ? -EFAULT : 0;
 	case KEXEC_KO_IOC_CHECK_RESTART:
-		return check_restart(user_arg);
+		kexec_ko_check_restart(&restart);
+		return copy_to_user(user_arg, &restart, sizeof(restart)) ? -EFAULT : 0;
+	case KEXEC_KO_IOC_ARM_REHEARSAL:
+		return kexec_ko_arm_rehearsal();
+	case KEXEC_KO_IOC_DISARM_REHEARSAL:
+		return kexec_ko_disarm_rehearsal();
 	default:
 		return -ENOTTY;
 	}
@@ -396,6 +371,7 @@ static int __init kexec_ko_init(void)
 static void __exit kexec_ko_exit(void)
 {
 	misc_deregister(&kexec_ko_dev);
+	kexec_ko_disarm_rehearsal();
 	discard_bundle(&staged);
 }
 

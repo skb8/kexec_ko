@@ -101,6 +101,7 @@ struct kexec_ko_el1_info {
 #define KEXEC_KO_PSCI_ON 0
 #define KEXEC_KO_PSCI_OFF 1
 #define KEXEC_KO_PSCI_ON_PENDING 2
+#define KEXEC_KO_REHEARSAL_CMD "kexec-ko-rehearsal"
 
 struct kexec_ko_psci_cpu {
 	/* In: first CPU to consider. Out: next present CPU, or ENOENT. */
@@ -145,5 +146,7 @@ struct kexec_ko_restart_info {
 #define KEXEC_KO_IOC_SYNC_EL1 _IO(KEXEC_KO_IOC_MAGIC, 16)
 #define KEXEC_KO_IOC_GET_PSCI_CPU _IOWR(KEXEC_KO_IOC_MAGIC, 17, struct kexec_ko_psci_cpu)
 #define KEXEC_KO_IOC_CHECK_RESTART _IOR(KEXEC_KO_IOC_MAGIC, 18, struct kexec_ko_restart_info)
+#define KEXEC_KO_IOC_ARM_REHEARSAL _IO(KEXEC_KO_IOC_MAGIC, 19)
+#define KEXEC_KO_IOC_DISARM_REHEARSAL _IO(KEXEC_KO_IOC_MAGIC, 20)
 
 #endif

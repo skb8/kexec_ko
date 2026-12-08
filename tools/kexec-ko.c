@@ -319,6 +319,21 @@ static int check_restart(int device)
 	       EXIT_FAILURE : EXIT_SUCCESS;
 }
 
+static int rehearsal(int device, bool arm)
+{
+	unsigned long command = arm ? KEXEC_KO_IOC_ARM_REHEARSAL : KEXEC_KO_IOC_DISARM_REHEARSAL;
+
+	if (ioctl(device, command, 0) == -1) {
+		perror(arm ? "ARM_REHEARSAL" : "DISARM_REHEARSAL");
+		return EXIT_FAILURE;
+	}
+	if (arm)
+		puts("Rehearsal armed for reboot target " KEXEC_KO_REHEARSAL_CMD);
+	else
+		puts("Rehearsal disarmed");
+	return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
 	const char *command = argc > 1 ? argv[1] : "";
@@ -333,6 +348,8 @@ int main(int argc, char **argv)
 	bool wants_sync = !strcmp(command, "sync-el1");
 	bool wants_psci = !strcmp(command, "psci");
 	bool wants_restart_check = !strcmp(command, "check-restart");
+	bool wants_arm = !strcmp(command, "arm-rehearsal");
+	bool wants_disarm = !strcmp(command, "disarm-rehearsal");
 	bool wants_release = !strcmp(command, "release");
 	bool wants_verify = !strcmp(command, "verify");
 	int device;
@@ -340,12 +357,13 @@ int main(int argc, char **argv)
 
 	if (!((wants_status || wants_discard || wants_reservations ||
 	       wants_prepare || wants_display || wants_el1 || wants_sync || wants_psci ||
-	       wants_restart_check || wants_release || wants_verify) &&
+	       wants_restart_check || wants_arm || wants_disarm || wants_release || wants_verify) &&
 	      argc == 2) &&
 	    !(wants_inspect && argc == 3) && !(wants_stage && argc >= 3 && argc <= 5)) {
 		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]]"
 			" | discard | reservations | prepare | prepare-display | plan-el1"
-			" | sync-el1 | psci | check-restart | verify | release\n",
+			" | sync-el1 | psci | check-restart | arm-rehearsal | disarm-rehearsal"
+			" | verify | release\n",
 			argv[0]);
 		return EXIT_FAILURE;
 	}
@@ -373,6 +391,8 @@ int main(int argc, char **argv)
 		ret = psci_status(device);
 	else if (wants_restart_check)
 		ret = check_restart(device);
+	else if (wants_arm || wants_disarm)
+		ret = rehearsal(device, wants_arm);
 	else if (wants_release)
 		ret = release_physical(device);
 	else if (wants_verify)

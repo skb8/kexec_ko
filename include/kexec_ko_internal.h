@@ -38,5 +38,9 @@ int kexec_ko_sync_el1(struct staged_bundle *bundle);
 void kexec_ko_sync_cache_range(const void *start, size_t bytes);
 void kexec_ko_release_el1(struct kexec_ko_el1_plan *plan);
 int kexec_ko_get_psci_cpu(struct kexec_ko_psci_cpu *state);
+int kexec_ko_offline_secondary_cpus(void);
+void kexec_ko_check_restart(struct kexec_ko_restart_info *info);
+int kexec_ko_arm_rehearsal(void);
+int kexec_ko_disarm_rehearsal(void);
 
 #endif
