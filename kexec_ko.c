@@ -5,6 +5,7 @@
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/kernel_read_file.h>
+#include <linux/libfdt.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
 #include <linux/module.h>
@@ -23,10 +24,14 @@
 static_assert(sizeof(struct arm64_image_header) == KEXEC_KO_IMAGE_HEADER_SIZE);
 
 static DEFINE_MUTEX(staged_lock);
-static struct {
-	void *buffer;
-	struct kexec_ko_staged_info info;
-} staged;
+struct staged_bundle {
+	void *image;
+	void *dtb;
+	void *initrd;
+	struct kexec_ko_bundle_info info;
+};
+
+static struct staged_bundle staged;
 
 static int inspect_image(struct kexec_ko_image_info *image)
 {
@@ -59,54 +64,115 @@ static int inspect_image(struct kexec_ko_image_info *image)
 	return 0;
 }
 
-static void discard_image(void)
+static void discard_bundle(struct staged_bundle *bundle)
 {
-	vfree(staged.buffer);
-	memset(&staged, 0, sizeof(staged));
+	vfree(bundle->initrd);
+	vfree(bundle->dtb);
+	vfree(bundle->image);
+	memset(bundle, 0, sizeof(*bundle));
 }
 
-static int stage_image(int fd)
+static int read_image(int fd, struct staged_bundle *candidate)
 {
 	struct kexec_ko_image_info image = { 0 };
-	void *buffer = NULL;
 	ssize_t bytes;
 	int ret;
 
-	bytes = kernel_read_file_from_fd(fd, 0, &buffer, SZ_128M, NULL,
+	bytes = kernel_read_file_from_fd(fd, 0, &candidate->image, SZ_128M, NULL,
 					 READING_KEXEC_IMAGE);
 	if (bytes < 0)
 		return bytes;
-
-	if (bytes < sizeof(image.header)) {
-		ret = -ENOEXEC;
-		goto free_buffer;
-	}
-	memcpy(image.header, buffer, sizeof(image.header));
+	if (bytes < sizeof(image.header))
+		return -ENOEXEC;
+	memcpy(image.header, candidate->image, sizeof(image.header));
 	image.file_size = bytes;
 	ret = inspect_image(&image);
 	if (ret)
-		goto free_buffer;
-	if (image.required_bytes > SZ_128M) {
-		ret = -EFBIG;
-		goto free_buffer;
+		return ret;
+	if (image.required_bytes > SZ_128M)
+		return -EFBIG;
+
+	candidate->info.image.file_size = image.file_size;
+	candidate->info.image.image_size = image.image_size;
+	candidate->info.image.required_bytes = image.required_bytes;
+	return 0;
+}
+
+/* Check the container bounds. The placement checker parses the full tree. */
+static int check_dtb(const void *dtb, size_t bytes)
+{
+	u32 reserve_offset, struct_offset, strings_offset;
+
+	if (bytes < FDT_V17_SIZE || fdt_magic(dtb) != FDT_MAGIC ||
+	    fdt_version(dtb) < FDT_LAST_SUPPORTED_VERSION ||
+	    fdt_last_comp_version(dtb) > FDT_LAST_SUPPORTED_VERSION ||
+	    fdt_totalsize(dtb) != bytes)
+		return -ENOEXEC;
+
+	reserve_offset = fdt_off_mem_rsvmap(dtb);
+	struct_offset = fdt_off_dt_struct(dtb);
+	strings_offset = fdt_off_dt_strings(dtb);
+	if (reserve_offset < FDT_V17_SIZE || !IS_ALIGNED(reserve_offset, 8) ||
+	    struct_offset < FDT_V17_SIZE || !IS_ALIGNED(struct_offset, FDT_TAGSIZE) ||
+	    strings_offset < FDT_V17_SIZE || strings_offset > bytes ||
+	    reserve_offset > bytes - sizeof(struct fdt_reserve_entry) ||
+	    struct_offset > bytes - FDT_TAGSIZE ||
+	    fdt_size_dt_struct(dtb) > bytes - struct_offset ||
+	    fdt_size_dt_strings(dtb) > bytes - strings_offset)
+		return -ENOEXEC;
+	return 0;
+}
+
+static int stage_bundle(int image_fd, int dtb_fd, int initrd_fd)
+{
+	struct staged_bundle candidate = { 0 };
+	size_t remaining;
+	ssize_t bytes;
+	int ret;
+
+	ret = read_image(image_fd, &candidate);
+	if (ret)
+		goto discard_candidate;
+	remaining = SZ_128M - candidate.info.image.required_bytes;
+
+	if (dtb_fd >= 0) {
+		bytes = kernel_read_file_from_fd(dtb_fd, 0, &candidate.dtb,
+						 min_t(size_t, remaining, SZ_2M),
+						 NULL, READING_KEXEC_IMAGE);
+		if (bytes < 0) {
+			ret = bytes;
+			goto discard_candidate;
+		}
+		ret = check_dtb(candidate.dtb, bytes);
+		if (ret)
+			goto discard_candidate;
+		candidate.info.dtb_size = bytes;
+		remaining -= bytes;
+	}
+	if (initrd_fd >= 0) {
+		bytes = kernel_read_file_from_fd(initrd_fd, 0, &candidate.initrd,
+						 remaining, NULL, READING_KEXEC_INITRAMFS);
+		if (bytes < 0) {
+			ret = bytes;
+			goto discard_candidate;
+		}
+		candidate.info.initrd_size = bytes;
 	}
 
-	discard_image();
-	staged.buffer = buffer;
-	staged.info.file_size = image.file_size;
-	staged.info.image_size = image.image_size;
-	staged.info.required_bytes = image.required_bytes;
+	discard_bundle(&staged);
+	staged = candidate;
 	return 0;
 
-free_buffer:
-	vfree(buffer);
+discard_candidate:
+	discard_bundle(&candidate);
 	return ret;
 }
 
 static long staged_ioctl(unsigned int command, void __user *user_arg)
 {
 	struct kexec_ko_stage_request request;
-	struct kexec_ko_staged_info info;
+	struct kexec_ko_bundle_request bundle_request;
+	struct kexec_ko_bundle_info info;
 	long ret;
 
 	if (command == KEXEC_KO_IOC_STAGE_IMAGE) {
@@ -114,20 +180,34 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 			return -EFAULT;
 		if (request.reserved)
 			return -EINVAL;
+	} else if (command == KEXEC_KO_IOC_STAGE_BUNDLE) {
+		if (copy_from_user(&bundle_request, user_arg, sizeof(bundle_request)))
+			return -EFAULT;
+		if (bundle_request.reserved || bundle_request.dtb_fd < 0 ||
+		    bundle_request.initrd_fd < -1)
+			return -EINVAL;
 	}
 	if (!mutex_trylock(&staged_lock))
 		return -EBUSY;
 
 	switch (command) {
 	case KEXEC_KO_IOC_STAGE_IMAGE:
-		ret = stage_image(request.image_fd);
+		ret = stage_bundle(request.image_fd, -1, -1);
+		break;
+	case KEXEC_KO_IOC_STAGE_BUNDLE:
+		ret = stage_bundle(bundle_request.image_fd, bundle_request.dtb_fd,
+				   bundle_request.initrd_fd);
 		break;
 	case KEXEC_KO_IOC_GET_STAGED:
 		info = staged.info;
 		mutex_unlock(&staged_lock);
+		return copy_to_user(user_arg, &info.image, sizeof(info.image)) ? -EFAULT : 0;
+	case KEXEC_KO_IOC_GET_BUNDLE:
+		info = staged.info;
+		mutex_unlock(&staged_lock);
 		return copy_to_user(user_arg, &info, sizeof(info)) ? -EFAULT : 0;
 	case KEXEC_KO_IOC_DISCARD_IMAGE:
-		discard_image();
+		discard_bundle(&staged);
 		ret = 0;
 		break;
 	default:
@@ -164,7 +244,9 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 			return ret;
 		return copy_to_user(user_arg, &image, sizeof(image)) ? -EFAULT : 0;
 	case KEXEC_KO_IOC_STAGE_IMAGE:
+	case KEXEC_KO_IOC_STAGE_BUNDLE:
 	case KEXEC_KO_IOC_GET_STAGED:
+	case KEXEC_KO_IOC_GET_BUNDLE:
 	case KEXEC_KO_IOC_DISCARD_IMAGE:
 		return staged_ioctl(command, user_arg);
 	default:
@@ -195,7 +277,7 @@ static int __init kexec_ko_init(void)
 static void __exit kexec_ko_exit(void)
 {
 	misc_deregister(&kexec_ko_dev);
-	discard_image();
+	discard_bundle(&staged);
 }
 
 module_init(kexec_ko_init);

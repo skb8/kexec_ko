@@ -42,6 +42,19 @@ struct kexec_ko_staged_info {
 	__aligned_u64 required_bytes;
 };
 
+struct kexec_ko_bundle_request {
+	__s32 image_fd;
+	__s32 dtb_fd;
+	__s32 initrd_fd; /* -1 when omitted */
+	__u32 reserved;
+};
+
+struct kexec_ko_bundle_info {
+	struct kexec_ko_staged_info image;
+	__aligned_u64 dtb_size;
+	__aligned_u64 initrd_size;
+};
+
 #define KEXEC_KO_IOC_MAGIC 0xB8
 #define KEXEC_KO_IOC_GET_INFO _IOR(KEXEC_KO_IOC_MAGIC, 0, struct kexec_ko_info)
 #define KEXEC_KO_IOC_INSPECT_IMAGE \
@@ -51,5 +64,9 @@ struct kexec_ko_staged_info {
 #define KEXEC_KO_IOC_GET_STAGED \
 	_IOR(KEXEC_KO_IOC_MAGIC, 3, struct kexec_ko_staged_info)
 #define KEXEC_KO_IOC_DISCARD_IMAGE _IO(KEXEC_KO_IOC_MAGIC, 4)
+#define KEXEC_KO_IOC_STAGE_BUNDLE \
+	_IOW(KEXEC_KO_IOC_MAGIC, 5, struct kexec_ko_bundle_request)
+#define KEXEC_KO_IOC_GET_BUNDLE \
+	_IOR(KEXEC_KO_IOC_MAGIC, 6, struct kexec_ko_bundle_info)
 
 #endif

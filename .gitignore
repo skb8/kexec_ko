@@ -6,3 +6,4 @@
 Module.symvers
 modules.order
 /tools/kexec-ko
+/tools/__pycache__/

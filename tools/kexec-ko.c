@@ -17,7 +17,8 @@
 static int status(int device)
 {
 	struct kexec_ko_info info;
-	struct kexec_ko_staged_info image;
+	struct kexec_ko_bundle_info bundle;
+	bool bundle_supported = true;
 
 	if (ioctl(device, KEXEC_KO_IOC_GET_INFO, &info) == -1) {
 		perror("GET_INFO");
@@ -25,19 +26,30 @@ static int status(int device)
 	}
 	printf("ABI version: %u\nHost page shift: %u\nOnline CPUs: %u\n",
 	       info.abi_version, info.host_page_shift, info.online_cpus);
-	if (ioctl(device, KEXEC_KO_IOC_GET_STAGED, &image) == -1) {
-		if (errno == ENOTTY)
-			return EXIT_SUCCESS;
-		perror("GET_STAGED");
-		return EXIT_FAILURE;
+	if (ioctl(device, KEXEC_KO_IOC_GET_BUNDLE, &bundle) == -1) {
+		if (errno != ENOTTY) {
+			perror("GET_BUNDLE");
+			return EXIT_FAILURE;
+		}
+		bundle_supported = false;
+		if (ioctl(device, KEXEC_KO_IOC_GET_STAGED, &bundle.image) == -1) {
+			if (errno == ENOTTY)
+				return EXIT_SUCCESS;
+			perror("GET_STAGED");
+			return EXIT_FAILURE;
+		}
 	}
-	if (image.file_size)
+	if (bundle.image.file_size) {
 		printf("Staged file bytes: %" PRIu64 "\nStaged Image bytes: %" PRIu64 "\n"
 		       "Staged required bytes: %" PRIu64 "\n",
-		       (uint64_t)image.file_size, (uint64_t)image.image_size,
-		       (uint64_t)image.required_bytes);
-	else
+		       (uint64_t)bundle.image.file_size, (uint64_t)bundle.image.image_size,
+		       (uint64_t)bundle.image.required_bytes);
+		if (bundle_supported)
+			printf("Staged DTB bytes: %" PRIu64 "\nStaged initrd bytes: %" PRIu64 "\n",
+			       (uint64_t)bundle.dtb_size, (uint64_t)bundle.initrd_size);
+	} else {
 		puts("Staged image: none");
+	}
 	return EXIT_SUCCESS;
 }
 
@@ -90,21 +102,40 @@ static int inspect(int device, const char *path)
 	return EXIT_SUCCESS;
 }
 
-static int stage(int device, const char *path)
+static int stage(int device, int count, char **paths)
 {
-	struct kexec_ko_stage_request request = { 0 };
-	int ret = EXIT_SUCCESS;
+	struct kexec_ko_bundle_request bundle = {
+		.image_fd = -1,
+		.dtb_fd = -1,
+		.initrd_fd = -1,
+	};
+	__s32 *fds[] = { &bundle.image_fd, &bundle.dtb_fd, &bundle.initrd_fd };
+	struct kexec_ko_stage_request request;
+	int opened = 0;
+	int ret = EXIT_FAILURE;
 
-	request.image_fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
-	if (request.image_fd == -1) {
-		perror(path);
-		return EXIT_FAILURE;
+	while (opened < count) {
+		*fds[opened] = open(paths[opened], O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+		if (*fds[opened] == -1) {
+			perror(paths[opened]);
+			goto out;
+		}
+		opened++;
 	}
-	if (ioctl(device, KEXEC_KO_IOC_STAGE_IMAGE, &request) == -1) {
-		perror("STAGE_IMAGE");
-		ret = EXIT_FAILURE;
+	if (count == 1) {
+		request = (struct kexec_ko_stage_request){ .image_fd = bundle.image_fd };
+		if (ioctl(device, KEXEC_KO_IOC_STAGE_IMAGE, &request) == -1) {
+			perror("STAGE_IMAGE");
+			goto out;
+		}
+	} else if (ioctl(device, KEXEC_KO_IOC_STAGE_BUNDLE, &bundle) == -1) {
+		perror("STAGE_BUNDLE");
+		goto out;
 	}
-	close(request.image_fd);
+	ret = EXIT_SUCCESS;
+out:
+	while (opened)
+		close(*fds[--opened]);
 	return ret;
 }
 
@@ -120,14 +151,17 @@ static int discard(int device)
 int main(int argc, char **argv)
 {
 	const char *command = argc > 1 ? argv[1] : "";
-	bool takes_image = !strcmp(command, "inspect") || !strcmp(command, "stage");
+	bool wants_stage = !strcmp(command, "stage");
+	bool wants_inspect = !strcmp(command, "inspect");
+	bool wants_status = !strcmp(command, "status");
+	bool wants_discard = !strcmp(command, "discard");
 	int device;
 	int ret;
 
-	if ((takes_image && argc != 3) ||
-	    (!takes_image && (argc != 2 || (strcmp(command, "status") &&
-					   strcmp(command, "discard"))))) {
-		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE | discard\n", argv[0]);
+	if (!((wants_status || wants_discard) && argc == 2) &&
+	    !(wants_inspect && argc == 3) && !(wants_stage && argc >= 3 && argc <= 5)) {
+		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]] | discard\n",
+			argv[0]);
 		return EXIT_FAILURE;
 	}
 	device = open(KEXEC_KO_DEVICE, O_RDONLY | O_CLOEXEC);
@@ -136,12 +170,12 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
-	if (!strcmp(command, "status"))
+	if (wants_status)
 		ret = status(device);
-	else if (!strcmp(command, "inspect"))
+	else if (wants_inspect)
 		ret = inspect(device, argv[2]);
-	else if (!strcmp(command, "stage"))
-		ret = stage(device, argv[2]);
+	else if (wants_stage)
+		ret = stage(device, argc - 2, argv + 2);
 	else
 		ret = discard(device);
 	close(device);
