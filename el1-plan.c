@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/bitfield.h>
 #include <linux/mm.h>
+#include <linux/preempt.h>
+#include <linux/sizes.h>
 #include <linux/string.h>
 
+#include <asm/cpufeature.h>
 #include <asm/pgtable-hwdef.h>
 #include <asm/sysreg.h>
 
@@ -10,6 +13,7 @@
 #include "kexec_ko_internal.h"
 
 extern const u8 kexec_ko_el1_stub[], kexec_ko_el1_stub_end[];
+void kexec_ko_clean_poc(const void *start, size_t bytes, unsigned long line);
 
 enum el1_page {
 	EL1_CONTROL,
@@ -66,6 +70,42 @@ int kexec_ko_verify_el1(const struct kexec_ko_el1_plan *plan)
 	    !table_matches(plan->pages[EL1_L3], table_index(control, KEXEC_KO_EL1_PAGE_SHIFT),
 			   control | KEXEC_KO_EL1_CODE))
 		return -EBADMSG;
+	return 0;
+}
+
+void kexec_ko_sync_cache_range(const void *start, size_t bytes)
+{
+	const u8 *address = start;
+	u64 ctr = read_sanitised_ftr_reg(SYS_CTR_EL0);
+	unsigned long line = 4UL << FIELD_GET(CTR_EL0_DminLine, ctr);
+
+	while (bytes) {
+		size_t chunk = min_t(size_t, bytes, SZ_256K);
+
+		preempt_disable();
+		kexec_ko_clean_poc(address, chunk, line);
+		preempt_enable();
+		address += chunk;
+		bytes -= chunk;
+	}
+}
+
+int kexec_ko_sync_el1(struct staged_bundle *bundle)
+{
+	const struct kexec_ko_el1_plan *plan = &bundle->el1;
+	unsigned int i;
+	int ret;
+
+	if (!plan->info.control_size)
+		return -ENOENT;
+	ret = kexec_ko_verify_el1(plan);
+	if (ret)
+		return ret;
+	ret = kexec_ko_verify_physical(bundle, true);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(plan->pages); i++)
+		kexec_ko_sync_cache_range(page_address(plan->pages[i]), PAGE_SIZE);
 	return 0;
 }
 

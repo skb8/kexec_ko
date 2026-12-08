@@ -1,6 +1,26 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "kexec_ko_el1.h"
 
+	.text
+	.balign 16
+	.global kexec_ko_clean_poc
+	.type kexec_ko_clean_poc, %function
+/* x0: mapped start, x1: bytes, x2: system-wide safe D-cache line size. */
+kexec_ko_clean_poc:
+	cbz	x1, 2f
+	add	x1, x0, x1
+	sub	x3, x2, #1
+	bic	x0, x0, x3
+1:
+	dc	civac, x0
+	add	x0, x0, x2
+	cmp	x0, x1
+	b.lo	1b
+	dsb	sy
+2:
+	ret
+	.size kexec_ko_clean_poc, . - kexec_ko_clean_poc
+
 	.section .text.kexec_ko_el1_switch, "ax", %progbits
 	.balign 16
 	.global kexec_ko_el1_switch
@@ -18,6 +38,9 @@ kexec_ko_el1_switch:
 	tlbi	vmalle1
 	dsb	nsh
 	isb
+	/* Invalidate local instruction lines across the virtual/physical alias. */
+	ic	iallu
+	dsb	sy
 	msr	ttbr0_el1, x2
 	isb
 	br	x3

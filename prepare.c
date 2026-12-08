@@ -560,11 +560,12 @@ int kexec_ko_prepare_bundle(struct staged_bundle *bundle, bool display)
 	return 0;
 }
 
-static int verify_display(struct staged_bundle *bundle)
+static int verify_display(struct staged_bundle *bundle, bool sync)
 {
 	const struct reserved_mem *pool = find_display_pool();
 	const struct kexec_ko_physical_info *physical = &bundle->physical;
 	struct dma_buf *dmabuf = bundle->physical_dmabuf;
+	enum dma_data_direction direction = sync ? DMA_BIDIRECTIONAL : DMA_FROM_DEVICE;
 	const u8 *mapping;
 	phys_addr_t base;
 	size_t headroom;
@@ -573,7 +574,7 @@ static int verify_display(struct staged_bundle *bundle)
 
 	if (!pool)
 		return -ENODEV;
-	ret = dma_buf_begin_cpu_access(dmabuf, DMA_FROM_DEVICE);
+	ret = dma_buf_begin_cpu_access(dmabuf, direction);
 	if (ret)
 		return ret;
 	ret = display_mapping(pool, dmabuf, &bundle->physical_map, physical->bytes,
@@ -594,19 +595,21 @@ static int verify_display(struct staged_bundle *bundle)
 	if (image_crc != physical->image_crc32 || dtb_crc != physical->dtb_crc32 ||
 	    initrd_crc != physical->initrd_crc32)
 		ret = -EBADMSG;
+	if (!ret && sync)
+		kexec_ko_sync_cache_range(mapping, physical->bytes);
 end_access:
-	sync_ret = dma_buf_end_cpu_access(dmabuf, DMA_FROM_DEVICE);
+	sync_ret = dma_buf_end_cpu_access(dmabuf, direction);
 	return ret ? ret : sync_ret;
 }
 
-int kexec_ko_verify_physical(struct staged_bundle *bundle)
+int kexec_ko_verify_physical(struct staged_bundle *bundle, bool sync)
 {
 	const struct kexec_ko_physical_info *physical = &bundle->physical;
 
 	if (!physical->bytes)
 		return -ENOENT;
 	if (bundle->physical_dmabuf)
-		return verify_display(bundle);
+		return verify_display(bundle, sync);
 	if (checksum_physical(physical->image_at, bundle->info.image.file_size) !=
 	    physical->image_crc32 ||
 	    checksum_physical(physical->dtb_at, physical->dtb_size) != physical->dtb_crc32)
@@ -614,6 +617,9 @@ int kexec_ko_verify_physical(struct staged_bundle *bundle)
 	if (bundle->initrd && checksum_physical(physical->initrd_at, bundle->info.initrd_size) !=
 	    physical->initrd_crc32)
 		return -EBADMSG;
+	if (sync)
+		kexec_ko_sync_cache_range(page_address(pfn_to_page(PHYS_PFN(physical->base))),
+					  physical->bytes);
 	return 0;
 }
 

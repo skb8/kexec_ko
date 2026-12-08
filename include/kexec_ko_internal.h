@@ -30,10 +30,13 @@ struct staged_bundle {
 };
 
 int kexec_ko_prepare_bundle(struct staged_bundle *bundle, bool display);
-int kexec_ko_verify_physical(struct staged_bundle *bundle);
+int kexec_ko_verify_physical(struct staged_bundle *bundle, bool sync);
 void kexec_ko_release_physical(struct staged_bundle *bundle);
 int kexec_ko_plan_el1(struct staged_bundle *bundle);
 int kexec_ko_verify_el1(const struct kexec_ko_el1_plan *plan);
+int kexec_ko_sync_el1(struct staged_bundle *bundle);
+void kexec_ko_sync_cache_range(const void *start, size_t bytes);
 void kexec_ko_release_el1(struct kexec_ko_el1_plan *plan);
+int kexec_ko_get_psci_cpu(struct kexec_ko_psci_cpu *state);
 
 #endif

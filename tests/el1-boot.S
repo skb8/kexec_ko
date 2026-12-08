@@ -58,8 +58,19 @@ copy_stub:
 	msr	sctlr_el1, x0
 	isb
 
+	/* The ID map pages, empty root and control page form one range. */
+	adr	x0, idmap_root
+	mov	x1, #(5 << KEXEC_KO_EL1_PAGE_SHIFT)
+	mrs	x2, ctr_el0
+	ubfx	x2, x2, #16, #4
+	mov	x3, #4
+	lsl	x2, x3, x2
+	bl	kexec_ko_clean_poc
+
 	adr	x0, image_entry
 	adr	x1, dtb
+	adr	x2, idmap_root
+	adr	x3, control
 	adr	x4, empty_root
 	adr	x5, kexec_ko_el1_switch
 	orr	x5, x5, #ALIAS_BASE

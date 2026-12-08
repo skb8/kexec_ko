@@ -2,6 +2,7 @@
 #include <linux/capability.h>
 #include <linux/compat.h>
 #include <linux/cpumask.h>
+#include <linux/efi.h>
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/kernel_read_file.h>
@@ -13,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/overflow.h>
+#include <linux/reboot.h>
 #include <linux/sizes.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
@@ -224,12 +226,15 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 		ret = 0;
 		break;
 	case KEXEC_KO_IOC_VERIFY_PHYSICAL:
-		ret = kexec_ko_verify_physical(&staged);
+		ret = kexec_ko_verify_physical(&staged, false);
 		if (!ret)
 			ret = kexec_ko_verify_el1(&staged.el1);
 		break;
 	case KEXEC_KO_IOC_PLAN_EL1:
 		ret = kexec_ko_plan_el1(&staged);
+		break;
+	case KEXEC_KO_IOC_SYNC_EL1:
+		ret = kexec_ko_sync_el1(&staged);
 		break;
 	case KEXEC_KO_IOC_GET_EL1:
 		el1 = staged.el1.info;
@@ -279,12 +284,42 @@ static long get_reservation(void __user *user_arg)
 	return copy_to_user(user_arg, &reservation, sizeof(reservation)) ? -EFAULT : 0;
 }
 
+static int restart_probe_callback(struct sys_off_data *data)
+{
+	return NOTIFY_DONE;
+}
+
+static int probe_restart_handler(enum sys_off_mode mode)
+{
+	struct sys_off_handler *handler;
+
+	handler = register_sys_off_handler(mode, SYS_OFF_PRIO_HIGH, restart_probe_callback, NULL);
+	if (IS_ERR(handler))
+		return PTR_ERR(handler);
+	unregister_sys_off_handler(handler);
+	return 0;
+}
+
+static long check_restart(void __user *user_arg)
+{
+	struct kexec_ko_restart_info info = {
+		.efi_runtime = efi_enabled(EFI_RUNTIME_SERVICES),
+	};
+
+	mutex_lock(&staged_lock);
+	info.prepare_error = probe_restart_handler(SYS_OFF_MODE_RESTART_PREPARE);
+	info.restart_error = probe_restart_handler(SYS_OFF_MODE_RESTART);
+	mutex_unlock(&staged_lock);
+	return copy_to_user(user_arg, &info, sizeof(info)) ? -EFAULT : 0;
+}
+
 static long kexec_ko_ioctl(struct file *file, unsigned int command,
 			   unsigned long arg)
 {
 	void __user *user_arg = (void __user *)arg;
 	struct kexec_ko_image_info image;
 	struct kexec_ko_arm64_info arm64;
+	struct kexec_ko_psci_cpu psci;
 	struct kexec_ko_info info = {
 		.abi_version = KEXEC_KO_ABI_VERSION,
 		.host_page_shift = PAGE_SHIFT,
@@ -317,12 +352,22 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 	case KEXEC_KO_IOC_VERIFY_PHYSICAL:
 	case KEXEC_KO_IOC_PLAN_EL1:
 	case KEXEC_KO_IOC_GET_EL1:
+	case KEXEC_KO_IOC_SYNC_EL1:
 		return staged_ioctl(command, user_arg);
 	case KEXEC_KO_IOC_GET_RESERVATION:
 		return get_reservation(user_arg);
 	case KEXEC_KO_IOC_GET_ARM64:
 		arm64 = (struct kexec_ko_arm64_info){ .current_el = read_sysreg(CurrentEL) >> 2 };
 		return copy_to_user(user_arg, &arm64, sizeof(arm64)) ? -EFAULT : 0;
+	case KEXEC_KO_IOC_GET_PSCI_CPU:
+		if (copy_from_user(&psci, user_arg, sizeof(psci)))
+			return -EFAULT;
+		ret = kexec_ko_get_psci_cpu(&psci);
+		if (ret)
+			return ret;
+		return copy_to_user(user_arg, &psci, sizeof(psci)) ? -EFAULT : 0;
+	case KEXEC_KO_IOC_CHECK_RESTART:
+		return check_restart(user_arg);
 	default:
 		return -ENOTTY;
 	}

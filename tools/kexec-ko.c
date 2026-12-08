@@ -264,6 +264,61 @@ static int verify_physical(int device)
 	return EXIT_SUCCESS;
 }
 
+static int sync_el1(int device)
+{
+	if (ioctl(device, KEXEC_KO_IOC_SYNC_EL1, 0) == -1) {
+		perror("SYNC_EL1");
+		return EXIT_FAILURE;
+	}
+	puts("EL1 buffers verified and synchronized to PoC");
+	return EXIT_SUCCESS;
+}
+
+static int psci_status(int device)
+{
+	static const char *const states[] = {
+		[KEXEC_KO_PSCI_ON] = "ON",
+		[KEXEC_KO_PSCI_OFF] = "OFF",
+		[KEXEC_KO_PSCI_ON_PENDING] = "ON_PENDING",
+	};
+	struct kexec_ko_psci_cpu cpu = { 0 };
+	int ret = EXIT_SUCCESS;
+
+	while (ioctl(device, KEXEC_KO_IOC_GET_PSCI_CPU, &cpu) == 0) {
+		printf("CPU%u MPIDR=0x%" PRIx64 " Linux=%s PSCI=",
+		       cpu.cpu, (uint64_t)cpu.mpidr, cpu.online ? "online" : "offline");
+		if (cpu.affinity_state >= 0 &&
+		    (size_t)cpu.affinity_state < sizeof(states) / sizeof(*states)) {
+			puts(states[cpu.affinity_state]);
+		} else {
+			printf("ERROR(%" PRId32 ")\n", cpu.affinity_state);
+			ret = EXIT_FAILURE;
+		}
+		cpu.cpu++;
+	}
+	if (errno == ENOENT && cpu.cpu)
+		return ret;
+	perror("GET_PSCI_CPU");
+	return EXIT_FAILURE;
+}
+
+static int check_restart(int device)
+{
+	struct kexec_ko_restart_info info;
+
+	if (ioctl(device, KEXEC_KO_IOC_CHECK_RESTART, &info) == -1) {
+		perror("CHECK_RESTART");
+		return EXIT_FAILURE;
+	}
+	printf("EFI runtime services: %s\n", info.efi_runtime ? "active" : "inactive");
+	printf("Restart-prepare handler: %s\n", info.prepare_error ?
+	       strerror(-info.prepare_error) : "registration verified");
+	printf("Restart handler: %s\n", info.restart_error ?
+	       strerror(-info.restart_error) : "registration verified");
+	return info.efi_runtime || info.prepare_error || info.restart_error ?
+	       EXIT_FAILURE : EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
 	const char *command = argc > 1 ? argv[1] : "";
@@ -275,18 +330,22 @@ int main(int argc, char **argv)
 	bool wants_prepare = !strcmp(command, "prepare");
 	bool wants_display = !strcmp(command, "prepare-display");
 	bool wants_el1 = !strcmp(command, "plan-el1");
+	bool wants_sync = !strcmp(command, "sync-el1");
+	bool wants_psci = !strcmp(command, "psci");
+	bool wants_restart_check = !strcmp(command, "check-restart");
 	bool wants_release = !strcmp(command, "release");
 	bool wants_verify = !strcmp(command, "verify");
 	int device;
 	int ret;
 
 	if (!((wants_status || wants_discard || wants_reservations ||
-	       wants_prepare || wants_display || wants_el1 || wants_release || wants_verify) &&
+	       wants_prepare || wants_display || wants_el1 || wants_sync || wants_psci ||
+	       wants_restart_check || wants_release || wants_verify) &&
 	      argc == 2) &&
 	    !(wants_inspect && argc == 3) && !(wants_stage && argc >= 3 && argc <= 5)) {
 		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]]"
 			" | discard | reservations | prepare | prepare-display | plan-el1"
-			" | verify | release\n",
+			" | sync-el1 | psci | check-restart | verify | release\n",
 			argv[0]);
 		return EXIT_FAILURE;
 	}
@@ -308,6 +367,12 @@ int main(int argc, char **argv)
 		ret = prepare_physical(device, wants_display);
 	else if (wants_el1)
 		ret = plan_el1(device);
+	else if (wants_sync)
+		ret = sync_el1(device);
+	else if (wants_psci)
+		ret = psci_status(device);
+	else if (wants_restart_check)
+		ret = check_restart(device);
 	else if (wants_release)
 		ret = release_physical(device);
 	else if (wants_verify)

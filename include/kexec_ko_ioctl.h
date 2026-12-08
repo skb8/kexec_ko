@@ -98,6 +98,26 @@ struct kexec_ko_el1_info {
 	__u32 reserved;
 };
 
+#define KEXEC_KO_PSCI_ON 0
+#define KEXEC_KO_PSCI_OFF 1
+#define KEXEC_KO_PSCI_ON_PENDING 2
+
+struct kexec_ko_psci_cpu {
+	/* In: first CPU to consider. Out: next present CPU, or ENOENT. */
+	__u32 cpu;
+	__u32 reserved;
+	__aligned_u64 mpidr;
+	__s32 affinity_state;
+	__u32 online;
+};
+
+struct kexec_ko_restart_info {
+	__u32 efi_runtime;
+	__s32 prepare_error;
+	__s32 restart_error;
+	__u32 reserved;
+};
+
 #define KEXEC_KO_IOC_MAGIC 0xB8
 #define KEXEC_KO_IOC_GET_INFO _IOR(KEXEC_KO_IOC_MAGIC, 0, struct kexec_ko_info)
 #define KEXEC_KO_IOC_INSPECT_IMAGE \
@@ -122,5 +142,8 @@ struct kexec_ko_el1_info {
 #define KEXEC_KO_IOC_VERIFY_PHYSICAL _IO(KEXEC_KO_IOC_MAGIC, 13)
 #define KEXEC_KO_IOC_PLAN_EL1 _IO(KEXEC_KO_IOC_MAGIC, 14)
 #define KEXEC_KO_IOC_GET_EL1 _IOR(KEXEC_KO_IOC_MAGIC, 15, struct kexec_ko_el1_info)
+#define KEXEC_KO_IOC_SYNC_EL1 _IO(KEXEC_KO_IOC_MAGIC, 16)
+#define KEXEC_KO_IOC_GET_PSCI_CPU _IOWR(KEXEC_KO_IOC_MAGIC, 17, struct kexec_ko_psci_cpu)
+#define KEXEC_KO_IOC_CHECK_RESTART _IOR(KEXEC_KO_IOC_MAGIC, 18, struct kexec_ko_restart_info)
 
 #endif
