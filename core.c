@@ -21,18 +21,11 @@
 #include <asm/byteorder.h>
 #include <asm/image.h>
 
-#include "kexec_ko_ioctl.h"
+#include "kexec_ko_internal.h"
 
 static_assert(sizeof(struct arm64_image_header) == KEXEC_KO_IMAGE_HEADER_SIZE);
 
 static DEFINE_MUTEX(staged_lock);
-struct staged_bundle {
-	void *image;
-	void *dtb;
-	void *initrd;
-	struct kexec_ko_bundle_info info;
-};
-
 static struct staged_bundle staged;
 
 static int inspect_image(struct kexec_ko_image_info *image)
@@ -68,6 +61,7 @@ static int inspect_image(struct kexec_ko_image_info *image)
 
 static void discard_bundle(struct staged_bundle *bundle)
 {
+	kexec_ko_release_physical(bundle);
 	vfree(bundle->initrd);
 	vfree(bundle->dtb);
 	vfree(bundle->image);
@@ -97,6 +91,8 @@ static int read_image(int fd, struct staged_bundle *candidate)
 	candidate->info.image.file_size = image.file_size;
 	candidate->info.image.image_size = image.image_size;
 	candidate->info.image.required_bytes = image.required_bytes;
+	candidate->text_offset = image.text_offset;
+	candidate->image_flags = image.flags;
 	return 0;
 }
 
@@ -175,6 +171,7 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 	struct kexec_ko_stage_request request;
 	struct kexec_ko_bundle_request bundle_request;
 	struct kexec_ko_bundle_info info;
+	struct kexec_ko_physical_info physical;
 	long ret;
 
 	if (command == KEXEC_KO_IOC_STAGE_IMAGE) {
@@ -210,6 +207,17 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 		return copy_to_user(user_arg, &info, sizeof(info)) ? -EFAULT : 0;
 	case KEXEC_KO_IOC_DISCARD_IMAGE:
 		discard_bundle(&staged);
+		ret = 0;
+		break;
+	case KEXEC_KO_IOC_PREPARE_PHYSICAL:
+		ret = kexec_ko_prepare_bundle(&staged);
+		break;
+	case KEXEC_KO_IOC_GET_PHYSICAL:
+		physical = staged.physical;
+		mutex_unlock(&staged_lock);
+		return copy_to_user(user_arg, &physical, sizeof(physical)) ? -EFAULT : 0;
+	case KEXEC_KO_IOC_RELEASE_PHYSICAL:
+		kexec_ko_release_physical(&staged);
 		ret = 0;
 		break;
 	default:
@@ -286,6 +294,9 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 	case KEXEC_KO_IOC_GET_STAGED:
 	case KEXEC_KO_IOC_GET_BUNDLE:
 	case KEXEC_KO_IOC_DISCARD_IMAGE:
+	case KEXEC_KO_IOC_PREPARE_PHYSICAL:
+	case KEXEC_KO_IOC_GET_PHYSICAL:
+	case KEXEC_KO_IOC_RELEASE_PHYSICAL:
 		return staged_ioctl(command, user_arg);
 	case KEXEC_KO_IOC_GET_RESERVATION:
 		return get_reservation(user_arg);

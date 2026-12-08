@@ -14,6 +14,32 @@
 
 #include "kexec_ko_ioctl.h"
 
+static int physical_status(int device)
+{
+	struct kexec_ko_physical_info physical;
+
+	if (ioctl(device, KEXEC_KO_IOC_GET_PHYSICAL, &physical) == -1) {
+		if (errno == ENOTTY)
+			return EXIT_SUCCESS;
+		perror("GET_PHYSICAL");
+		return EXIT_FAILURE;
+	}
+	if (!physical.bytes) {
+		puts("Physical preparation: none");
+		return EXIT_SUCCESS;
+	}
+	printf("Owned bytes: %" PRIu64 " at 0x%" PRIx64 "\n"
+	       "Image at: 0x%" PRIx64 " (CRC32: %08" PRIx32 ")\n"
+	       "DTB at: 0x%" PRIx64 " (%" PRIu64 " bytes, CRC32: %08" PRIx32 ")\n",
+	       (uint64_t)physical.bytes, (uint64_t)physical.base,
+	       (uint64_t)physical.image_at, physical.image_crc32, (uint64_t)physical.dtb_at,
+	       (uint64_t)physical.dtb_size, physical.dtb_crc32);
+	if (physical.initrd_at)
+		printf("initrd at: 0x%" PRIx64 " (CRC32: %08" PRIx32 ")\n",
+		       (uint64_t)physical.initrd_at, physical.initrd_crc32);
+	return EXIT_SUCCESS;
+}
+
 static int status(int device)
 {
 	struct kexec_ko_info info;
@@ -50,7 +76,7 @@ static int status(int device)
 	} else {
 		puts("Staged image: none");
 	}
-	return EXIT_SUCCESS;
+	return physical_status(device);
 }
 
 static int read_image(const char *path, struct kexec_ko_image_info *image)
@@ -163,6 +189,24 @@ static int reservations(int device)
 	return EXIT_FAILURE;
 }
 
+static int prepare_physical(int device)
+{
+	if (ioctl(device, KEXEC_KO_IOC_PREPARE_PHYSICAL, 0) == -1) {
+		perror("PREPARE_PHYSICAL");
+		return EXIT_FAILURE;
+	}
+	return physical_status(device);
+}
+
+static int release_physical(int device)
+{
+	if (ioctl(device, KEXEC_KO_IOC_RELEASE_PHYSICAL, 0) == -1) {
+		perror("RELEASE_PHYSICAL");
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
 	const char *command = argc > 1 ? argv[1] : "";
@@ -171,13 +215,16 @@ int main(int argc, char **argv)
 	bool wants_status = !strcmp(command, "status");
 	bool wants_discard = !strcmp(command, "discard");
 	bool wants_reservations = !strcmp(command, "reservations");
+	bool wants_prepare = !strcmp(command, "prepare");
+	bool wants_release = !strcmp(command, "release");
 	int device;
 	int ret;
 
-	if (!((wants_status || wants_discard || wants_reservations) && argc == 2) &&
+	if (!((wants_status || wants_discard || wants_reservations ||
+	       wants_prepare || wants_release) && argc == 2) &&
 	    !(wants_inspect && argc == 3) && !(wants_stage && argc >= 3 && argc <= 5)) {
 		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]]"
-			" | discard | reservations\n",
+			" | discard | reservations | prepare | release\n",
 			argv[0]);
 		return EXIT_FAILURE;
 	}
@@ -195,6 +242,10 @@ int main(int argc, char **argv)
 		ret = stage(device, argc - 2, argv + 2);
 	else if (wants_reservations)
 		ret = reservations(device);
+	else if (wants_prepare)
+		ret = prepare_physical(device);
+	else if (wants_release)
+		ret = release_physical(device);
 	else
 		ret = discard(device);
 	close(device);

@@ -65,6 +65,20 @@ struct kexec_ko_reservation {
 	char name[KEXEC_KO_RESERVATION_NAME_SIZE];
 };
 
+struct kexec_ko_physical_info {
+	/* All fields are zero until the module owns the physical buffer. */
+	__aligned_u64 base;
+	__aligned_u64 bytes;
+	__aligned_u64 image_at;
+	__aligned_u64 dtb_at;
+	__aligned_u64 dtb_size;
+	__aligned_u64 initrd_at;
+	__u32 image_crc32;
+	__u32 dtb_crc32;
+	__u32 initrd_crc32;
+	__u32 reserved;
+};
+
 #define KEXEC_KO_IOC_MAGIC 0xB8
 #define KEXEC_KO_IOC_GET_INFO _IOR(KEXEC_KO_IOC_MAGIC, 0, struct kexec_ko_info)
 #define KEXEC_KO_IOC_INSPECT_IMAGE \
@@ -80,5 +94,9 @@ struct kexec_ko_reservation {
 	_IOR(KEXEC_KO_IOC_MAGIC, 6, struct kexec_ko_bundle_info)
 #define KEXEC_KO_IOC_GET_RESERVATION \
 	_IOWR(KEXEC_KO_IOC_MAGIC, 7, struct kexec_ko_reservation)
+#define KEXEC_KO_IOC_PREPARE_PHYSICAL _IO(KEXEC_KO_IOC_MAGIC, 8)
+#define KEXEC_KO_IOC_GET_PHYSICAL \
+	_IOR(KEXEC_KO_IOC_MAGIC, 9, struct kexec_ko_physical_info)
+#define KEXEC_KO_IOC_RELEASE_PHYSICAL _IO(KEXEC_KO_IOC_MAGIC, 10)
 
 #endif

@@ -26,7 +26,9 @@ ksud insmod /path/to/kexec_ko.ko
 /path/to/kexec-ko status
 /path/to/kexec-ko inspect /path/to/Image
 /path/to/kexec-ko stage /path/to/Image /path/to/board.dtb /path/to/initrd
+/path/to/kexec-ko prepare
 /path/to/kexec-ko status
+/path/to/kexec-ko release
 /path/to/kexec-ko discard
 /path/to/kexec-ko reservations > /path/to/reservations.txt
 rmmod kexec_ko
@@ -37,6 +39,8 @@ rmmod kexec_ko
 На V2425A проверены загрузка через `ksud`, staging активного `Image` и живого DTB с тестовым initrd, сохранение предыдущего набора при ошибке и выгрузка с подготовленным набором. Модуль использует экспорт `kernel_read_file_from_fd` из проверенного стокового ядра. При переносе на другую прошивку сверяйте наличие экспорта и его CRC.
 
 ## Проверка размещения
+
+`prepare` пытается получить непрерывный диапазон обычной RAM через `alloc_contig_range`, копирует в него `Image`, DTB и initrd и обновляет `/chosen` по выделенным адресам. `status` показывает адреса, размеры и CRC32 скопированных данных. `release` освобождает физические страницы, сохраняя исходный набор. `discard`, успешная замена набора и выгрузка также освобождают эти страницы. Этот путь собран под V2425A. Проверка выделения на телефоне и переход ко второму ядру ещё впереди.
 
 `tools/check-layout.py` запускается на хосте с Python 3 и пакетными привязками `python3-libfdt`. Для проверки нужны живой `/sys/firmware/fdt` и немаскированный `/proc/iomem` с одного запуска телефона. Укажите физические адреса для проверки, а также файлы будущего `Image`, DTB и initrd. Пример ниже проверяет старый адрес `kexec_mod`, который пересекает зарезервированную память V2425A.
 
