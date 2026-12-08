@@ -28,6 +28,8 @@ static int physical_status(int device)
 		puts("Physical preparation: none");
 		return EXIT_SUCCESS;
 	}
+	printf("Allocator: %s\n", physical.allocator == KEXEC_KO_ALLOC_DISPLAY ?
+	       "qcom,display" : "System RAM");
 	printf("Owned bytes: %" PRIu64 " at 0x%" PRIx64 "\n"
 	       "Image at: 0x%" PRIx64 " (CRC32: %08" PRIx32 ")\n"
 	       "DTB at: 0x%" PRIx64 " (%" PRIu64 " bytes, CRC32: %08" PRIx32 ")\n",
@@ -43,6 +45,7 @@ static int physical_status(int device)
 static int status(int device)
 {
 	struct kexec_ko_info info;
+	struct kexec_ko_arm64_info arm64;
 	struct kexec_ko_bundle_info bundle;
 	bool bundle_supported = true;
 
@@ -52,6 +55,12 @@ static int status(int device)
 	}
 	printf("ABI version: %u\nHost page shift: %u\nOnline CPUs: %u\n",
 	       info.abi_version, info.host_page_shift, info.online_cpus);
+	if (ioctl(device, KEXEC_KO_IOC_GET_ARM64, &arm64) == 0)
+		printf("Kernel exception level: EL%u\n", arm64.current_el);
+	else if (errno != ENOTTY) {
+		perror("GET_ARM64");
+		return EXIT_FAILURE;
+	}
 	if (ioctl(device, KEXEC_KO_IOC_GET_BUNDLE, &bundle) == -1) {
 		if (errno != ENOTTY) {
 			perror("GET_BUNDLE");
@@ -189,10 +198,11 @@ static int reservations(int device)
 	return EXIT_FAILURE;
 }
 
-static int prepare_physical(int device)
+static int prepare_physical(int device, bool display)
 {
-	if (ioctl(device, KEXEC_KO_IOC_PREPARE_PHYSICAL, 0) == -1) {
-		perror("PREPARE_PHYSICAL");
+	if (ioctl(device, display ? KEXEC_KO_IOC_PREPARE_DISPLAY : KEXEC_KO_IOC_PREPARE_PHYSICAL,
+		  0) == -1) {
+		perror(display ? "PREPARE_DISPLAY" : "PREPARE_PHYSICAL");
 		return EXIT_FAILURE;
 	}
 	return physical_status(device);
@@ -207,6 +217,16 @@ static int release_physical(int device)
 	return EXIT_SUCCESS;
 }
 
+static int verify_physical(int device)
+{
+	if (ioctl(device, KEXEC_KO_IOC_VERIFY_PHYSICAL, 0) == -1) {
+		perror("VERIFY_PHYSICAL");
+		return EXIT_FAILURE;
+	}
+	puts("Physical contents verified");
+	return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
 	const char *command = argc > 1 ? argv[1] : "";
@@ -216,15 +236,17 @@ int main(int argc, char **argv)
 	bool wants_discard = !strcmp(command, "discard");
 	bool wants_reservations = !strcmp(command, "reservations");
 	bool wants_prepare = !strcmp(command, "prepare");
+	bool wants_display = !strcmp(command, "prepare-display");
 	bool wants_release = !strcmp(command, "release");
+	bool wants_verify = !strcmp(command, "verify");
 	int device;
 	int ret;
 
 	if (!((wants_status || wants_discard || wants_reservations ||
-	       wants_prepare || wants_release) && argc == 2) &&
+	       wants_prepare || wants_display || wants_release || wants_verify) && argc == 2) &&
 	    !(wants_inspect && argc == 3) && !(wants_stage && argc >= 3 && argc <= 5)) {
 		fprintf(stderr, "Usage: %s status | inspect IMAGE | stage IMAGE [DTB [INITRD]]"
-			" | discard | reservations | prepare | release\n",
+			" | discard | reservations | prepare | prepare-display | verify | release\n",
 			argv[0]);
 		return EXIT_FAILURE;
 	}
@@ -242,10 +264,12 @@ int main(int argc, char **argv)
 		ret = stage(device, argc - 2, argv + 2);
 	else if (wants_reservations)
 		ret = reservations(device);
-	else if (wants_prepare)
-		ret = prepare_physical(device);
+	else if (wants_prepare || wants_display)
+		ret = prepare_physical(device, wants_display);
 	else if (wants_release)
 		ret = release_physical(device);
+	else if (wants_verify)
+		ret = verify_physical(device);
 	else
 		ret = discard(device);
 	close(device);

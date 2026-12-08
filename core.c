@@ -20,6 +20,7 @@
 
 #include <asm/byteorder.h>
 #include <asm/image.h>
+#include <asm/sysreg.h>
 
 #include "kexec_ko_internal.h"
 
@@ -210,7 +211,8 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 		ret = 0;
 		break;
 	case KEXEC_KO_IOC_PREPARE_PHYSICAL:
-		ret = kexec_ko_prepare_bundle(&staged);
+	case KEXEC_KO_IOC_PREPARE_DISPLAY:
+		ret = kexec_ko_prepare_bundle(&staged, command == KEXEC_KO_IOC_PREPARE_DISPLAY);
 		break;
 	case KEXEC_KO_IOC_GET_PHYSICAL:
 		physical = staged.physical;
@@ -219,6 +221,9 @@ static long staged_ioctl(unsigned int command, void __user *user_arg)
 	case KEXEC_KO_IOC_RELEASE_PHYSICAL:
 		kexec_ko_release_physical(&staged);
 		ret = 0;
+		break;
+	case KEXEC_KO_IOC_VERIFY_PHYSICAL:
+		ret = kexec_ko_verify_physical(&staged);
 		break;
 	default:
 		ret = -ENOTTY;
@@ -269,6 +274,7 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 {
 	void __user *user_arg = (void __user *)arg;
 	struct kexec_ko_image_info image;
+	struct kexec_ko_arm64_info arm64;
 	struct kexec_ko_info info = {
 		.abi_version = KEXEC_KO_ABI_VERSION,
 		.host_page_shift = PAGE_SHIFT,
@@ -295,11 +301,16 @@ static long kexec_ko_ioctl(struct file *file, unsigned int command,
 	case KEXEC_KO_IOC_GET_BUNDLE:
 	case KEXEC_KO_IOC_DISCARD_IMAGE:
 	case KEXEC_KO_IOC_PREPARE_PHYSICAL:
+	case KEXEC_KO_IOC_PREPARE_DISPLAY:
 	case KEXEC_KO_IOC_GET_PHYSICAL:
 	case KEXEC_KO_IOC_RELEASE_PHYSICAL:
+	case KEXEC_KO_IOC_VERIFY_PHYSICAL:
 		return staged_ioctl(command, user_arg);
 	case KEXEC_KO_IOC_GET_RESERVATION:
 		return get_reservation(user_arg);
+	case KEXEC_KO_IOC_GET_ARM64:
+		arm64 = (struct kexec_ko_arm64_info){ .current_el = read_sysreg(CurrentEL) >> 2 };
+		return copy_to_user(user_arg, &arm64, sizeof(arm64)) ? -EFAULT : 0;
 	default:
 		return -ENOTTY;
 	}
@@ -335,4 +346,5 @@ module_init(kexec_ko_init);
 module_exit(kexec_ko_exit);
 
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS(DMA_BUF);
 MODULE_DESCRIPTION("ARM64 kexec Image preflight and staging");

@@ -9,6 +9,8 @@
 #define KEXEC_KO_ABI_VERSION 1U
 #define KEXEC_KO_IMAGE_HEADER_SIZE 64U
 #define KEXEC_KO_RESERVATION_NAME_SIZE 128U
+#define KEXEC_KO_ALLOC_SYSTEM 0U
+#define KEXEC_KO_ALLOC_DISPLAY 1U
 
 struct kexec_ko_info {
 	__u32 abi_version;
@@ -76,7 +78,12 @@ struct kexec_ko_physical_info {
 	__u32 image_crc32;
 	__u32 dtb_crc32;
 	__u32 initrd_crc32;
-	__u32 reserved;
+	__u32 allocator;
+};
+
+struct kexec_ko_arm64_info {
+	__u32 current_el;
+	__u32 reserved[3];
 };
 
 #define KEXEC_KO_IOC_MAGIC 0xB8
@@ -98,5 +105,8 @@ struct kexec_ko_physical_info {
 #define KEXEC_KO_IOC_GET_PHYSICAL \
 	_IOR(KEXEC_KO_IOC_MAGIC, 9, struct kexec_ko_physical_info)
 #define KEXEC_KO_IOC_RELEASE_PHYSICAL _IO(KEXEC_KO_IOC_MAGIC, 10)
+#define KEXEC_KO_IOC_GET_ARM64 _IOR(KEXEC_KO_IOC_MAGIC, 11, struct kexec_ko_arm64_info)
+#define KEXEC_KO_IOC_PREPARE_DISPLAY _IO(KEXEC_KO_IOC_MAGIC, 12)
+#define KEXEC_KO_IOC_VERIFY_PHYSICAL _IO(KEXEC_KO_IOC_MAGIC, 13)
 
 #endif
