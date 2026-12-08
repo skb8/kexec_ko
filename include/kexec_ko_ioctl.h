@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef KEXEC_KO_IOCTL_H
+#define KEXEC_KO_IOCTL_H
+
+#include <linux/ioctl.h>
+#include <linux/types.h>
+
+#define KEXEC_KO_DEVICE "/dev/kexec_ko"
+#define KEXEC_KO_ABI_VERSION 1U
+#define KEXEC_KO_IMAGE_HEADER_SIZE 64U
+
+struct kexec_ko_info {
+	__u32 abi_version;
+	__u32 host_page_shift;
+	__u32 online_cpus;
+	__u32 reserved;
+};
+
+struct kexec_ko_image_info {
+	/* Userspace supplies the raw Image header and length of the file. */
+	__u8 header[KEXEC_KO_IMAGE_HEADER_SIZE];
+	__aligned_u64 file_size;
+	/* The kernel fills in these fields after validating the header. */
+	__aligned_u64 text_offset;
+	__aligned_u64 image_size;
+	__aligned_u64 flags;
+	__aligned_u64 required_bytes;
+	/* A zero shift means the Image header did not specify a page size. */
+	__u32 image_page_shift;
+	__u32 reserved;
+};
+
+#define KEXEC_KO_IOC_MAGIC 0xB8
+#define KEXEC_KO_IOC_GET_INFO _IOR(KEXEC_KO_IOC_MAGIC, 0, struct kexec_ko_info)
+#define KEXEC_KO_IOC_INSPECT_IMAGE \
+	_IOWR(KEXEC_KO_IOC_MAGIC, 1, struct kexec_ko_image_info)
+
+#endif
